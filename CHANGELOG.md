@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - `get_failure` takes an optional `backtrace_limit` (default 30, max 200), so a failure raised deep inside a library can still show the application frames below it.
+- `retry_failure` tool: re-enqueue one failed job by list index onto its original queue (Resque stamps `retried_at` and keeps the record; `remove: true` also deletes it, shifting the indexes above). Optional `expected_failed_at`/`expected_class`/`expected_queue` fingerprints abort the call when the index no longer points at the inspected record — `expected_failed_at` is the guard that matters, since indexes shift on removals. On the redis_multi_queue backend the tool requires the same explicit `queue` as the read failure tools.
 
 ## [0.5.0]
 
