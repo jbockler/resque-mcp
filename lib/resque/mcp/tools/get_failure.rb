@@ -7,19 +7,25 @@ module Resque
         tool_name "get_failure"
         description "Full detail for one failed job by list index (as returned by " \
           "list_failures — indexes shift when failures are removed): complete args, " \
-          "exception, backtrace (capped at 30 frames), worker that failed it."
+          "exception, backtrace (#{BACKTRACE_DEFAULT_FRAMES} frames, up to #{BACKTRACE_MAX_FRAMES} " \
+          "via backtrace_limit), worker that failed it."
         input_schema(
           properties: {
             index: {type: "integer", minimum: 0},
-            queue: {type: "string", description: "Failure queue (only relevant with the redis_multi_queue backend; use the same value as in list_failures)"}
+            queue: {type: "string", description: "Failure queue (only relevant with the redis_multi_queue backend; use the same value as in list_failures)"},
+            backtrace_limit: {
+              type: "integer", default: BACKTRACE_DEFAULT_FRAMES, minimum: 1, maximum: BACKTRACE_MAX_FRAMES,
+              description: "Backtrace frames to return. Raise it when backtrace_omitted is above 0 and the " \
+                "frames shown end inside library code before reaching the application."
+            }
           },
           required: ["index"]
         )
         annotations(read_only_hint: true)
 
-        def self.call(index:, server_context:, queue: nil, **)
+        def self.call(index:, server_context:, queue: nil, backtrace_limit: BACKTRACE_DEFAULT_FRAMES, **)
           record = adapter(server_context).failure(index, queue: queue)
-          backtrace, omitted = capped_backtrace(record.backtrace)
+          backtrace, omitted = capped_backtrace(record.backtrace, backtrace_limit)
           success_response({
             index: record.index,
             failed_at: record.failed_at,

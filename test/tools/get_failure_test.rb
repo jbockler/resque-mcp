@@ -31,17 +31,33 @@ module Resque
       end
 
       def test_backtrace_is_capped_at_thirty_frames
-        seed_failure
-        # Inflate the stored backtrace beyond the cap.
-        item = Resque::Failure.all(0, 1)
-        item["backtrace"] = Array.new(47) { |i| "app/lib/deep.rb:#{i}:in 'call'" }
-        Resque.data_store.update_item_in_failed_queue(0, Resque.encode(item))
+        seed_failure_with_backtrace(47)
 
         response = Tools::GetFailure.call(index: 0, server_context: server_context)
 
         content = response.structured_content
         assert_equal 30, content[:backtrace].size
         assert_equal 17, content[:backtrace_omitted]
+      end
+
+      def test_backtrace_limit_returns_more_frames
+        frames = seed_failure_with_backtrace(47)
+
+        response = Tools::GetFailure.call(index: 0, backtrace_limit: 40, server_context: server_context)
+
+        content = response.structured_content
+        assert_equal frames.first(40), content[:backtrace]
+        assert_equal 7, content[:backtrace_omitted]
+      end
+
+      def test_backtrace_limit_is_clamped_to_two_hundred_frames
+        seed_failure_with_backtrace(250)
+
+        response = Tools::GetFailure.call(index: 0, backtrace_limit: 1000, server_context: server_context)
+
+        content = response.structured_content
+        assert_equal 200, content[:backtrace].size
+        assert_equal 50, content[:backtrace_omitted]
       end
 
       def test_oversized_args_are_truncated_with_in_band_mark
@@ -130,6 +146,15 @@ module Resque
 
       def server_context
         {adapter: Adapter.new, environment: "test"}
+      end
+
+      def seed_failure_with_backtrace(size)
+        seed_failure
+        frames = Array.new(size) { |i| "app/lib/deep.rb:#{i}:in 'call'" }
+        item = Resque::Failure.all(0, 1)
+        item["backtrace"] = frames
+        Resque.data_store.update_item_in_failed_queue(0, Resque.encode(item))
+        frames
       end
     end
   end

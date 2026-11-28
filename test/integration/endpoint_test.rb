@@ -69,6 +69,22 @@ module Resque
         assert_kind_of Array, content["backtrace"]
       end
 
+      def test_get_failure_backtrace_limit_round_trips
+        reset_resque!
+        seed_failure
+
+        post_jsonrpc(method: "tools/call", params: {
+          name: "get_failure", arguments: {index: 0, backtrace_limit: 1}
+        })
+
+        assert_response :ok
+        result = response.parsed_body.fetch("result")
+        refute result["isError"]
+        content = result.fetch("structuredContent")
+        assert_equal 1, content["backtrace"].size
+        assert_operator content["backtrace_omitted"], :>, 0
+      end
+
       def test_queue_stats_tool_call_round_trips
         reset_resque!
         seed_jobs("imports", "ImportWorker", count: 2, args: [812])
