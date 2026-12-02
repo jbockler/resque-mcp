@@ -14,7 +14,7 @@ module Resque
             index: {type: "integer", minimum: 0},
             queue: {type: "string", description: "Failure queue (only relevant with the redis_multi_queue backend; use the same value as in list_failures)"},
             backtrace_limit: {
-              type: "integer", default: BACKTRACE_DEFAULT_FRAMES, minimum: 1, maximum: BACKTRACE_MAX_FRAMES,
+              type: "integer", default: BACKTRACE_DEFAULT_FRAMES, minimum: 1,
               description: "Backtrace frames to return. Raise it when backtrace_omitted is above 0 and the " \
                 "frames shown end inside library code before reaching the application."
             }
