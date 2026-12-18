@@ -14,7 +14,3 @@ gem "standard", "~> 1.3"
 
 gem "rails"
 gem "mock_redis"
-
-# resque still calls the pre-1.21 MultiJson API; unpin once resque migrates
-# https://github.com/resque/resque/pull/1940
-gem "multi_json", "< 1.21"
