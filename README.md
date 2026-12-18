@@ -161,7 +161,7 @@ Page through failed jobs, newest first, as compact records (truncated error, arg
 
 ### `get_failure` — read-only
 
-Full detail for one failed job by `index`: complete args, exception, full error, backtrace (capped at 30 frames, with `backtrace_omitted`), and the worker that failed it.
+Full detail for one failed job by `index`: complete args, exception, full error, backtrace (capped by default to 30 frames with `backtrace_omitted`), and the worker that failed it. To retrieve a longer backtrace, `backtrace_limit` (up to 200) can be passed.
 
 All truncation anywhere in the tool surface is marked in-band (`"… (truncated)"`, `backtrace_omitted`), so a model always knows when it is seeing an excerpt.
 
