@@ -9,7 +9,8 @@ module Resque
         LIMIT_MAX = 100
         ARGS_PREVIEW_MAX = 200
         ERROR_TRUNCATE_MAX = 200
-        BACKTRACE_MAX_FRAMES = 30
+        BACKTRACE_DEFAULT_FRAMES = 30
+        BACKTRACE_MAX_FRAMES = 200
         ARGS_FULL_MAX = 4096
 
         class << self
@@ -55,10 +56,11 @@ module Resque
           end
 
           # => [frames, omitted_count]
-          def capped_backtrace(frames)
+          def capped_backtrace(frames, limit = BACKTRACE_DEFAULT_FRAMES)
             frames = frames.is_a?(Array) ? frames : []
-            omitted = [frames.size - BACKTRACE_MAX_FRAMES, 0].max
-            [frames.first(BACKTRACE_MAX_FRAMES), omitted]
+            limit = [limit, BACKTRACE_MAX_FRAMES].min
+            omitted = [frames.size - limit, 0].max
+            [frames.first(limit), omitted]
           end
 
           def truncate_text(text, max)
