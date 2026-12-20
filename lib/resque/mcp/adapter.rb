@@ -59,8 +59,8 @@ module Resque
 
       class ConcurrentChangeError < StandardError
         def initialize(failure_id)
-          super("Failure #{failure_id} kept changing while it was being claimed; nothing was " \
-            "enqueued — re-list before acting again.")
+          super("Failure #{failure_id} kept changing concurrently; nothing was changed — " \
+            "re-list before acting again.")
         end
       end
 
@@ -69,24 +69,26 @@ module Resque
           outcome = if restored
             "The failure record was left unchanged."
           else
-            "The failure record changed meanwhile and keeps the retried_at stamp of this " \
-              "attempt although the job was not enqueued — pass allow_retried: true to try again."
+            "The failure record was changed or deleted concurrently, so it could not be " \
+              "restored; the job was not enqueued. Re-list: if the record still carries this " \
+              "attempt's retried_at stamp, pass allow_retried: true to try again."
           end
           super("Re-enqueueing failure #{failure_id} raised #{error.class}: " \
             "#{error.message.chomp(".")}. #{outcome}")
         end
       end
 
-      class RequeueInterruptedError < StandardError
-        def initialize(failure_id, error, while_claiming:)
-          outcome = if while_claiming
-            "The job was not enqueued, but the record may already carry a retried_at stamp — " \
-              "re-list, and if it does, pass allow_retried: true to try again."
-          else
-            "Nothing was changed."
-          end
-          super("Redis raised #{error.class} (#{error.message.chomp(".")}) while retrying " \
-            "failure #{failure_id}. #{outcome}")
+      class FailureInterruptedError < StandardError
+        OUTCOMES = {
+          unchanged: "Nothing was changed.",
+          maybe_stamped: "The job was not enqueued, but the record may already carry a retried_at " \
+            "stamp — re-list, and if it does, pass allow_retried: true to try again.",
+          maybe_removed: "The record may or may not have been deleted — re-list to check."
+        }.freeze
+
+        def initialize(failure_id, error, action:, outcome:)
+          super("Redis raised #{error.class} (#{error.message.chomp(".")}) while #{action} " \
+            "failure #{failure_id}. #{OUTCOMES.fetch(outcome)}")
         end
       end
 
@@ -99,6 +101,7 @@ module Resque
 
       # Chunk size for the tail-backwards scan under a class_name filter.
       FILTER_SCAN_CHUNK = 100
+      MAX_LIST_INDEX = 2**63 - 1
 
       def initialize(resque: ::Resque)
         @resque = resque
@@ -138,7 +141,7 @@ module Resque
 
       # Newest-first pagination over the failed list. `offset` counts raw
       # list positions back from the newest record; returned indexes are raw
-      # list positions (what requeue/remove take). Failures are RPUSH'd so
+      # list positions (the lookup hint requeue/remove take). Failures are RPUSH'd so
       # index 0 is the OLDEST record, and Failure.each's 'desc' only
       # reverses within a fetched slice — the newest-first window has to be
       # translated to raw indexes here.
@@ -160,10 +163,8 @@ module Resque
       # Not Failure.requeue/remove: they address by index. Claiming the
       # record before enqueueing keeps concurrent retries from both enqueueing.
       def requeue_failure(failure_id, index: nil, remove: false, queue: nil, allow_retried: false)
-        unless failure_id.is_a?(String) && !failure_id.empty?
-          raise ArgumentError, "failure_id must be a non-empty string"
-        end
-        ensure_mutable_failure_list!(queue)
+        ensure_failure_id!(failure_id)
+        redis_step(failure_id, "retrying", :unchanged) { ensure_mutable_failure_list!(queue) }
         key = failed_list_key(queue)
         claim = claim_failure(key, failure_id, index, allow_retried)
         enqueue_claimed_job!(key, failure_id, claim)
@@ -173,6 +174,25 @@ module Resque
           record_status: record_status,
           retried_at: claim.retried_at
         )
+      end
+
+      # LREM by value is atomic on its own, so unlike a retry no claim is
+      # needed: it can neither hit a shifted neighbor nor undo a concurrent
+      # resque-web delete.
+      def remove_failure(failure_id, index: nil, queue: nil)
+        ensure_failure_id!(failure_id)
+        redis_step(failure_id, "clearing", :unchanged) { ensure_mutable_failure_list!(queue) }
+        key = failed_list_key(queue)
+        2.times do
+          raw, item, found_at, from_hint = redis_step(failure_id, "clearing", :unchanged) { find_failure(key, failure_id, index) }
+          # A scan hits the newest of byte-identical copies; LREM -1 deletes that one.
+          direction = from_hint ? 1 : -1
+          removed = redis_step(failure_id, "clearing", :maybe_removed) { @resque.redis.lrem(key, direction, raw).to_i > 0 }
+          if removed
+            return Models::Removal.new(failure: normalize_failure(found_at, item), remaining_failures: list_length(key))
+          end
+        end
+        raise ConcurrentChangeError.new(failure_id)
       end
 
       # Normalized snapshot of all registered workers, sorted by id so
@@ -206,17 +226,30 @@ module Resque
         queue || :failed
       end
 
+      def ensure_failure_id!(failure_id)
+        return if failure_id.is_a?(String) && !failure_id.empty?
+        raise ArgumentError, "failure_id must be a non-empty string"
+      end
+
+      # Read after a completed write: a Redis error here must not turn a
+      # done removal into an error response.
+      def list_length(key)
+        @resque.redis.llen(key)
+      rescue Redis::BaseError
+        nil
+      end
+
       # A miss means a concurrent retry or removal got there first; one
       # re-resolve turns that into the matching precise error.
       def claim_failure(key, failure_id, hint, allow_retried)
         2.times do
-          raw, item, index = redis_step(failure_id, while_claiming: false) { find_failure(key, failure_id, hint) }
+          raw, item, index = redis_step(failure_id, "retrying", :unchanged) { find_failure(key, failure_id, hint) }
           if !item["retried_at"].to_s.empty? && !allow_retried
             raise AlreadyRetriedError.new(failure_id, item["retried_at"])
           end
           retried_at = Time.now.utc.strftime(RETRIED_AT_FORMAT)
           stamped = @resque.encode(item.merge("retried_at" => retried_at))
-          claimed = redis_step(failure_id, while_claiming: true) { replace_failure_record(key, raw, stamped) }
+          claimed = redis_step(failure_id, "retrying", :maybe_stamped) { replace_failure_record(key, raw, stamped) }
           return Claim.new(raw: raw, stamped: stamped, item: item, index: index, retried_at: retried_at) if claimed
           hint = nil
         end
@@ -231,10 +264,10 @@ module Resque
       end
 
       def failure_at_hint(key, failure_id, needle, hint)
-        return nil unless hint.is_a?(Integer) && hint >= 0
+        return nil unless hint.is_a?(Integer) && hint.between?(0, MAX_LIST_INDEX)
         raw = @resque.redis.lindex(key, hint)
         item = failure_with_id(raw, failure_id, needle)
-        [raw, item, hint] if item
+        [raw, item, hint, true] if item
       end
 
       def scan_newest_first(key, failure_id, needle)
@@ -243,7 +276,7 @@ module Resque
           start = [pos - FILTER_SCAN_CHUNK, 0].max
           @resque.redis.lrange(key, start, pos - 1).each_with_index.reverse_each do |raw, i|
             item = failure_with_id(raw, failure_id, needle)
-            return [raw, item, start + i] if item
+            return [raw, item, start + i, false] if item
           end
           pos = start
         end
@@ -293,10 +326,10 @@ module Resque
         :remove_failed
       end
 
-      def redis_step(failure_id, while_claiming:)
+      def redis_step(failure_id, action, outcome)
         yield
       rescue Redis::BaseError => e
-        raise RequeueInterruptedError.new(failure_id, e, while_claiming: while_claiming)
+        raise FailureInterruptedError.new(failure_id, e, action: action, outcome: outcome)
       end
 
       def unfiltered_failures(offset, limit, raw_total, queue)
@@ -336,7 +369,7 @@ module Resque
           items.reverse_each do |item|
             index = raw_total - pos - 1
             pos += 1
-            next unless item && item.dig("payload", "class") == class_name
+            next unless item.is_a?(Hash) && item["payload"].is_a?(Hash) && item["payload"]["class"] == class_name
             if records.size < limit
               records << normalize_failure(index, item)
               cursor_after_last = pos
@@ -372,7 +405,7 @@ module Resque
 
       # The single place mapping resque's payload keys to Models::Job.
       def build_job(payload, queue: nil, run_at: nil)
-        payload ||= {}
+        payload = {} unless payload.is_a?(Hash)
         Models::Job.new(class_name: payload["class"], args: payload["args"], queue: queue, run_at: run_at)
       end
 

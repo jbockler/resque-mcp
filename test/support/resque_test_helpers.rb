@@ -45,6 +45,14 @@ module ResqueTestHelpers
     Resque::Mcp.config.filter_parameters = original
   end
 
+  def with_tools(value)
+    original = Resque::Mcp.config.tools
+    Resque::Mcp.config.tools = value
+    yield
+  ensure
+    Resque::Mcp.config.tools = original
+  end
+
   def failure_id_at(index, queue = nil)
     Resque::Failure.all(index, 1, queue)["failure_id"]
   end

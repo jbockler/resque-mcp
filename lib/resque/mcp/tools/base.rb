@@ -13,6 +13,8 @@ module Resque
         BACKTRACE_DEFAULT_FRAMES = 30
         BACKTRACE_MAX_FRAMES = 200
         ARGS_FULL_MAX = 4096
+        RECORD_REMOVED_NOTE = "Failure record deleted; failures after it moved down by one index — " \
+          "re-list before using indexes again."
 
         class << self
           private

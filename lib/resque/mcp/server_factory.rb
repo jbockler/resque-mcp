@@ -5,11 +5,17 @@ module Resque
     # Builds a fresh ::MCP::Server per request. The caller passes
     # `environment` (the controller sends Rails.env); this file is Rails-free.
     module ServerFactory
+      TOOLS = [
+        Tools::Overview, Tools::QueueStats, Tools::WorkerStats, Tools::ListFailures, Tools::GetFailure,
+        Tools::RetryFailure, Tools::ClearFailure
+      ].freeze
+
+      # Tools not enabled are never registered, not merely refused.
       def self.build(environment: nil)
         ::MCP::Server.new(
           name: "resque-mcp",
           version: Resque::Mcp::VERSION,
-          tools: [Tools::Overview, Tools::QueueStats, Tools::WorkerStats, Tools::ListFailures, Tools::GetFailure, Tools::RetryFailure],
+          tools: Resque::Mcp.config.enabled_tools,
           # Explicit, or the SDK advertises `listChanged`/`subscribe` streams
           # we decline. This hash replaces the defaults and the SDK refuses
           # methods whose key is absent — hence the empty prompts/resources.

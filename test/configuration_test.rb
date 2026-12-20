@@ -120,6 +120,68 @@ module Resque
         assert_equal({max_request_bytes: 1_000}, config.mcp_transport_options)
       end
 
+      READ_TOOLS = %w[overview queue_stats worker_stats list_failures get_failure].freeze
+
+      def test_tools_default_to_all
+        config = Configuration.new
+        assert_equal :all, config.tools
+        assert_equal ServerFactory::TOOLS, config.enabled_tools
+        assert_includes enabled_names(config), "clear_failure"
+      end
+
+      def test_read_only_preset_selects_the_tools_annotated_read_only
+        config = Configuration.new
+        config.tools = :read_only
+        assert_equal READ_TOOLS, enabled_names(config)
+      end
+
+      def test_all_preset_enables_every_tool
+        config = Configuration.new
+        config.tools = :all
+        assert_equal ServerFactory::TOOLS, config.enabled_tools
+      end
+
+      def test_a_list_is_the_union_of_presets_and_tool_names_in_registry_order
+        config = Configuration.new
+        config.tools = [:retry_failure, :read_only, :overview]
+        assert_equal READ_TOOLS + ["retry_failure"], enabled_names(config)
+        assert_equal [:retry_failure, :read_only, :overview], config.tools
+      end
+
+      def test_strings_and_symbols_are_equivalent
+        config = Configuration.new
+        config.tools = ["read_only", "clear_failure"]
+        assert_equal READ_TOOLS + ["clear_failure"], enabled_names(config)
+        config.tools = "overview"
+        assert_equal ["overview"], enabled_names(config)
+      end
+
+      def test_unknown_tool_name_raises_listing_the_valid_entries
+        config = Configuration.new
+        error = assert_raises(ArgumentError) { config.tools = [:read_only, :readonly] }
+        assert_includes error.message, ":readonly"
+        assert_includes error.message, ":read_only"
+        assert_includes error.message, "clear_failure"
+        assert_equal :all, config.tools, "a rejected value must not be half-applied"
+      end
+
+      def test_tools_keeps_a_frozen_copy_of_an_assigned_list
+        config = Configuration.new
+        list = [:read_only, :retry_failure]
+        config.tools = list
+        list.delete(:retry_failure)
+
+        assert_equal [:read_only, :retry_failure], config.tools
+        assert_includes enabled_names(config), "retry_failure"
+        assert_raises(FrozenError) { config.tools << :clear_failure }
+      end
+
+      def test_empty_or_nil_tools_raise
+        config = Configuration.new
+        assert_raises(ArgumentError) { config.tools = [] }
+        assert_raises(ArgumentError) { config.tools = nil }
+      end
+
       def test_nil_falls_back_to_the_rails_default_and_empty_list_disables
         with_filter_parameters(nil) do
           assert_equal({"password" => "[FILTERED]"}, Resque::Mcp.config.param_filter.filter({"password" => "x"}))
@@ -127,6 +189,12 @@ module Resque
         with_filter_parameters([]) do
           assert_equal({"password" => "x"}, Resque::Mcp.config.param_filter.filter({"password" => "x"}))
         end
+      end
+
+      private
+
+      def enabled_names(config)
+        config.enabled_tools.map(&:tool_name)
       end
     end
   end
