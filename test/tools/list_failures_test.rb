@@ -91,6 +91,18 @@ module Resque
         Resque::Failure.backend = Resque::Failure::Redis
       end
 
+      def test_multi_queue_backend_with_unknown_queue_returns_error
+        Resque::Failure.backend = Resque::Failure::RedisMultiQueue
+        seed_failure(queue: "alpha")
+
+        response = Tools::ListFailures.call(queue: "queue:alpha", server_context: server_context)
+
+        assert response.error?
+        assert_includes response.content.first[:text], "Unknown failure queue"
+      ensure
+        Resque::Failure.backend = Resque::Failure::Redis
+      end
+
       def test_tolerates_unexpected_arguments
         response = Tools::ListFailures.call(verbose: true, server_context: server_context)
 

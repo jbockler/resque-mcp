@@ -3,6 +3,7 @@
 require "resque"
 require "resque/failure/redis"
 require "resque/failure/redis_multi_queue"
+require "resque/failure/multiple"
 require "mock_redis"
 
 # Real resque on in-memory mock_redis; call +reset_resque!+ in setup.
@@ -10,6 +11,8 @@ module ResqueTestHelpers
   def reset_resque!
     Resque.redis = MockRedis.new
     Resque::Failure.backend = Resque::Failure::Redis
+    Resque::Failure::Multiple.classes = nil
+    Resque::Failure.generate_failure_ids = true
   end
 
   def seed_jobs(queue, klass, count: 1, args: [])
@@ -42,8 +45,10 @@ module ResqueTestHelpers
     Resque::Mcp.config.filter_parameters = original
   end
 
-  # Rewrites one field of a stored failure record, e.g. to give records
-  # distinct (or identical) failed_at fingerprints.
+  def failure_id_at(index, queue = nil)
+    Resque::Failure.all(index, 1, queue)["failure_id"]
+  end
+
   def set_failure_field(index, field, value)
     item = Resque::Failure.all(index, 1)
     item[field] = value

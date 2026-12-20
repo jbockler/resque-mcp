@@ -93,6 +93,18 @@ module Resque
         Resque::Failure.backend = Resque::Failure::Redis
       end
 
+      def test_multi_queue_backend_with_unknown_queue_returns_error
+        Resque::Failure.backend = Resque::Failure::RedisMultiQueue
+        seed_failure(queue: "alpha")
+
+        response = Tools::GetFailure.call(index: 0, queue: "queue:alpha", server_context: server_context)
+
+        assert response.error?
+        assert_includes response.content.first[:text], "Unknown failure queue"
+      ensure
+        Resque::Failure.backend = Resque::Failure::Redis
+      end
+
       # Hash args are filtered as their own roots — anchored dot-notation
       # filters must match exactly as in Rails log filtering.
       def test_anchored_dot_notation_filters_match_hash_args

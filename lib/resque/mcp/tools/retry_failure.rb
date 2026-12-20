@@ -5,65 +5,56 @@ module Resque
     module Tools
       class RetryFailure < Base
         tool_name "retry_failure"
-        description "Re-enqueue one failed job onto its original queue (the failure record " \
-          "is kept and stamped retried_at). Set remove: true to delete the record instead. " \
-          "Pass expected_failure_id from the record you inspected (expected_failed_at for " \
-          "records without one) — the call aborts if the index no longer points at that job. " \
-          "Records already stamped retried_at are refused unless allow_retried: true."
+        description "Re-enqueue one failed job onto its original queue. The failure is addressed by " \
+          "its failure_id from list_failures/get_failure, so a list that shifted meanwhile can never " \
+          "retry the wrong job; index is only a lookup hint. The record is kept and stamped " \
+          "retried_at; remove: true deletes it instead. Records already stamped retried_at are " \
+          "refused unless allow_retried: true. Failures without a failure_id cannot be retried here."
         input_schema(
           properties: {
-            index: {type: "integer", minimum: 0},
+            failure_id: {type: "string", minLength: 1, description: "failure_id of the record, from list_failures or get_failure"},
+            index: {type: "integer", minimum: 0, description: "The record's index from list_failures; only a hint to find it faster"},
             remove: {type: "boolean", default: false, description: "Delete the failure record after re-enqueueing"},
-            expected_failure_id: {type: "string", description: "failure_id of the record you inspected; exact match, preferred over expected_failed_at"},
-            expected_failed_at: {type: "string", description: "failed_at of the record you inspected; use it when the record has no failure_id — indexes shift on removals"},
-            expected_class: {type: "string", description: "Job class of the record you inspected (`class` in list_failures)"},
-            expected_queue: {type: "string", description: "Origin queue of the record you inspected (`queue` in list_failures) — not the failure queue"},
             allow_retried: {type: "boolean", default: false, description: "Re-enqueue even if the record was already retried (risk: duplicate job runs)"},
             queue: {type: "string", description: "Failure queue (only relevant with the redis_multi_queue backend; use the same value as in list_failures)"}
           },
-          required: ["index"]
+          required: ["failure_id"]
         )
         annotations(destructive_hint: true, idempotent_hint: false)
 
-        def self.call(index:, server_context:, remove: false, queue: nil, allow_retried: false,
-          expected_failure_id: nil, expected_failed_at: nil, expected_class: nil, expected_queue: nil, **)
+        def self.call(failure_id:, server_context:, index: nil, remove: false, queue: nil, allow_retried: false, **)
           result = adapter(server_context).requeue_failure(
-            index,
+            failure_id,
+            index: index,
             remove: remove,
             queue: queue,
-            allow_retried: allow_retried,
-            expected_failure_id: expected_failure_id,
-            expected_failed_at: expected_failed_at,
-            expected_class: expected_class,
-            expected_queue: expected_queue
+            allow_retried: allow_retried
           )
           record = result.failure
           payload = {
-            retried: {index: record.index, class: record.job.class_name, queue: record.queue, failure_id: record.failure_id},
+            retried: {failure_id: record.failure_id, index: record.index, class: record.job.class_name, queue: record.queue},
             record_removed: result.record_status == :removed,
             retried_at: result.retried_at,
-            note: note_for(result.record_status, index)
+            note: NOTES.fetch(result.record_status)
           }
           payload[:previously_retried_at] = record.retried_at if record.retried_at
           success_response(payload, server_context)
-        rescue Adapter::FailureOutOfRangeError, Adapter::FailureQueueError,
-          Adapter::StaleFailureIndexError, Adapter::AlreadyRetriedError,
-          Adapter::RequeueFailedError, ArgumentError => e
-          error_response(e.message)
+        rescue Adapter::FailureNotFoundError, Adapter::FailureQueueError,
+          Adapter::UnsupportedFailureBackendError, Adapter::AlreadyRetriedError,
+          Adapter::ConcurrentChangeError, Adapter::RequeueFailedError,
+          Adapter::RequeueInterruptedError, ArgumentError => e
+          error_response(truncate_text(e.message, ERROR_MESSAGE_MAX))
         end
 
-        def self.note_for(record_status, index)
-          case record_status
-          when :removed
-            "Failure record deleted; indexes above #{index} have shifted down by one — re-list before acting again."
-          when :stamped
-            "Failure record kept with retried_at stamp; indexes unchanged."
-          else
-            "Job re-enqueued, but the failure record changed concurrently and was left as is " \
-              "(not stamped or removed) — re-list before acting again."
-          end
-        end
-        private_class_method :note_for
+        NOTES = {
+          stamped: "Failure record kept with retried_at stamp; indexes unchanged.",
+          removed: "Failure record deleted; failures after it moved down by one index — " \
+            "re-list before using indexes again.",
+          not_removed: "The job was enqueued, but the failure record changed concurrently and was " \
+            "not deleted. Do not resend this call; re-list to see the record.",
+          remove_failed: "The job was enqueued, but deleting the failure record failed; it keeps its " \
+            "retried_at stamp. Do not resend this call; re-list to see the record."
+        }.freeze
       end
     end
   end
