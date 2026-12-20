@@ -33,7 +33,7 @@ Gem::Specification.new do |spec|
   spec.executables = spec.files.grep(%r{\Aexe/}) { |f| File.basename(f) }
   spec.require_paths = ["lib"]
 
-  spec.add_dependency "resque", ">= 2.7", "< 4"
+  spec.add_dependency "resque", ">= 3.1", "< 4"
   spec.add_dependency "mcp", ">= 0.23", "< 2"
   spec.add_dependency "activesupport", ">= 7.2"
   spec.add_dependency "railties", ">= 7.2"

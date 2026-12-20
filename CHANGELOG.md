@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
+- Breaking: requires Resque >= 3.1, the first release that stamps every failure with a `failure_id`.
 - `get_failure` takes an optional `backtrace_limit` (default 30, max 200), so a failure raised deep inside a library can still show the application frames below it.
+- `retry_failure` tool: re-enqueue one failed job onto its original queue, addressed by its `failure_id` (`index` is an optional lookup hint), so a shifted list can never retry the wrong job. The record is kept and stamped `retried_at`; `remove: true` deletes it instead. The stamp is written atomically before the job is enqueued, so concurrent calls cannot both enqueue it, and it is taken back if Resque cannot enqueue the job. Already-retried records are refused unless `allow_retried: true`. Failures without a `failure_id` cannot be retried. Needs the Redis or redis_multi_queue failure backend; on the latter the tool requires the same explicit `queue` as the read failure tools.
+- `list_failures` and `get_failure` return each failure's `failure_id` (`null` on failures recorded before Resque 3.1).
+- Failure tools on the redis_multi_queue backend refuse a `queue` that is not a registered failure queue, and recognize that backend also when it is first in `Resque::Failure::Multiple`.
 
 ## [0.5.0]
 

@@ -37,9 +37,10 @@ module Resque
             backtrace: backtrace,
             backtrace_omitted: omitted,
             worker: record.worker,
-            retried_at: record.retried_at
+            retried_at: record.retried_at,
+            failure_id: record.failure_id
           }, server_context)
-        rescue Adapter::FailureOutOfRangeError, Adapter::FailureQueueRequiredError, ArgumentError => e
+        rescue Adapter::FailureOutOfRangeError, Adapter::FailureQueueError, ArgumentError => e
           error_response(e.message)
         end
       end

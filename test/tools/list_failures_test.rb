@@ -22,6 +22,7 @@ module Resque
         assert_equal "ImportWorker", failure[:class]
         assert_equal "[812]", failure[:args_preview]
         assert_equal "RuntimeError", failure[:exception]
+        refute_nil failure[:failure_id]
         assert_includes failure[:error], "boom"
         refute failure.key?(:backtrace), "list records must not carry backtraces"
         refute failure.key?(:args), "list records carry previews, not full args"
@@ -86,6 +87,18 @@ module Resque
 
         assert response.error?
         assert_includes response.content.first[:text], "alpha_failed"
+      ensure
+        Resque::Failure.backend = Resque::Failure::Redis
+      end
+
+      def test_multi_queue_backend_with_unknown_queue_returns_error
+        Resque::Failure.backend = Resque::Failure::RedisMultiQueue
+        seed_failure(queue: "alpha")
+
+        response = Tools::ListFailures.call(queue: "queue:alpha", server_context: server_context)
+
+        assert response.error?
+        assert_includes response.content.first[:text], "Unknown failure queue"
       ensure
         Resque::Failure.backend = Resque::Failure::Redis
       end

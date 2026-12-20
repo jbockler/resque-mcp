@@ -22,8 +22,13 @@ module Resque
 
         assert_response :ok
         tools = response.parsed_body.dig("result", "tools")
-        assert_equal ["get_failure", "list_failures", "overview", "queue_stats", "worker_stats"],
+        assert_equal ["get_failure", "list_failures", "overview", "queue_stats", "retry_failure", "worker_stats"],
           tools.map { |t| t["name"] }.sort
+        retry_tool = tools.find { |t| t["name"] == "retry_failure" }
+        assert_equal true, retry_tool.dig("annotations", "destructiveHint")
+        assert_equal false, retry_tool.dig("annotations", "idempotentHint")
+        assert_equal ["failure_id"], retry_tool.dig("inputSchema", "required")
+        assert_equal 0, retry_tool.dig("inputSchema", "properties", "index", "minimum")
       end
 
       def test_worker_stats_tool_call_round_trips
@@ -97,6 +102,45 @@ module Resque
         result = response.parsed_body.fetch("result")
         refute result["isError"], result.dig("content", 0, "text")
         assert_equal 0, result.fetch("structuredContent")["backtrace_omitted"]
+      end
+
+      def test_retry_failure_tool_call_round_trips
+        reset_resque!
+        seed_failure(queue: "imports", klass: "ImportWorker", args: [812])
+        id = failure_id_at(0)
+
+        post_jsonrpc(method: "tools/call", params: {
+          name: "retry_failure", arguments: {failure_id: id, index: 0}
+        })
+
+        assert_response :ok
+        result = response.parsed_body.fetch("result")
+        refute result["isError"]
+        content = result.fetch("structuredContent")
+        assert_equal id, content.dig("retried", "failure_id")
+        assert_equal "ImportWorker", content.dig("retried", "class")
+        assert_equal false, content["record_removed"]
+        refute_nil Resque::Failure.all(0, 1)["retried_at"]
+        assert_equal({"class" => "ImportWorker", "args" => [812]}, Resque.peek("imports"))
+      end
+
+      def test_retry_failure_errors_are_tool_errors_over_http
+        reset_resque!
+        seed_failure
+
+        post_jsonrpc(method: "tools/call", params: {name: "retry_failure", arguments: {failure_id: "nope"}})
+        assert_response :ok
+        result = response.parsed_body.fetch("result")
+        assert result["isError"]
+        assert_includes result.dig("content", 0, "text"), "No failure with failure_id"
+
+        post_jsonrpc(method: "tools/call", params: {name: "retry_failure", arguments: {index: 0}}, id: 2)
+        assert_response :ok
+        result = response.parsed_body.fetch("result")
+        assert result["isError"]
+        assert_includes result.dig("content", 0, "text"), "failure_id"
+        assert_equal 0, Resque.size("default")
+        assert_nil Resque::Failure.all(0, 1)["retried_at"]
       end
 
       def test_queue_stats_tool_call_round_trips

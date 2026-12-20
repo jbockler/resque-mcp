@@ -28,6 +28,8 @@ module Resque
         assert_equal 0, content[:backtrace_omitted]
         assert content[:worker]
         assert_nil content[:retried_at]
+        assert_equal Resque::Failure.all(0, 1)["failure_id"], content[:failure_id]
+        refute_nil content[:failure_id]
       end
 
       def test_backtrace_is_capped_at_thirty_frames
@@ -87,6 +89,18 @@ module Resque
 
         assert response.error?
         assert_includes response.content.first[:text], "alpha_failed"
+      ensure
+        Resque::Failure.backend = Resque::Failure::Redis
+      end
+
+      def test_multi_queue_backend_with_unknown_queue_returns_error
+        Resque::Failure.backend = Resque::Failure::RedisMultiQueue
+        seed_failure(queue: "alpha")
+
+        response = Tools::GetFailure.call(index: 0, queue: "queue:alpha", server_context: server_context)
+
+        assert response.error?
+        assert_includes response.content.first[:text], "Unknown failure queue"
       ensure
         Resque::Failure.backend = Resque::Failure::Redis
       end
