@@ -28,6 +28,8 @@ module Resque
         assert_equal 0, content[:backtrace_omitted]
         assert content[:worker]
         assert_nil content[:retried_at]
+        assert_equal Resque::Failure.all(0, 1)["failure_id"], content[:failure_id]
+        refute_nil content[:failure_id]
       end
 
       def test_backtrace_is_capped_at_thirty_frames

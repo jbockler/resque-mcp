@@ -18,8 +18,11 @@ module Resque
 
         refute response.error?
         content = response.structured_content
-        assert_equal({index: 0, class: "ImportWorker", queue: "imports"}, content[:retried])
+        assert_equal({index: 0, class: "ImportWorker", queue: "imports", failure_id: Resque::Failure.all(0, 1)["failure_id"]},
+          content[:retried])
         assert_equal false, content[:record_removed]
+        assert_equal Resque::Failure.all(0, 1)["retried_at"], content[:retried_at]
+        refute content.key?(:previously_retried_at)
         assert_includes content[:note], "kept"
         assert content.dig(:meta, :redis)
         refute_nil Resque::Failure.all(0, 1)["retried_at"]
@@ -40,7 +43,7 @@ module Resque
 
       def test_stale_fingerprint_returns_error_naming_the_current_record
         seed_failure(klass: "JobA")
-        set_failure_failed_at(0, "2026/07/17 10:00:00 UTC")
+        set_failure_field(0, "failed_at", "2026/07/17 10:00:00 UTC")
 
         response = Tools::RetryFailure.call(
           index: 0,
@@ -51,6 +54,30 @@ module Resque
         assert response.error?
         assert_includes response.content.first[:text], "2026/07/17 10:00:00 UTC"
         assert_equal 0, Resque.size("default")
+      end
+
+      def test_already_retried_record_returns_error_unless_allowed
+        seed_failure
+        Tools::RetryFailure.call(index: 0, server_context: server_context)
+        first_stamp = Resque::Failure.all(0, 1)["retried_at"]
+
+        refused = Tools::RetryFailure.call(index: 0, server_context: server_context)
+        assert refused.error?
+        assert_includes refused.content.first[:text], "allow_retried"
+
+        allowed = Tools::RetryFailure.call(index: 0, allow_retried: true, server_context: server_context)
+        refute allowed.error?
+        assert_equal first_stamp, allowed.structured_content[:previously_retried_at]
+        assert_equal 2, Resque.size("default")
+      end
+
+      def test_unenqueueable_record_returns_error
+        seed_failure(queue: nil)
+
+        response = Tools::RetryFailure.call(index: 0, server_context: server_context)
+
+        assert response.error?
+        assert_includes response.content.first[:text], "left unchanged"
       end
 
       def test_out_of_range_index_returns_error_with_current_count
@@ -70,6 +97,18 @@ module Resque
 
         assert response.error?
         assert_includes response.content.first[:text], "alpha_failed"
+      ensure
+        Resque::Failure.backend = Resque::Failure::Redis
+      end
+
+      def test_multi_queue_backend_with_unknown_queue_returns_error
+        Resque::Failure.backend = Resque::Failure::RedisMultiQueue
+        seed_failure(queue: "alpha")
+
+        response = Tools::RetryFailure.call(index: 0, queue: "queue:alpha", server_context: server_context)
+
+        assert response.error?
+        assert_includes response.content.first[:text], "Unknown failure queue"
       ensure
         Resque::Failure.backend = Resque::Failure::Redis
       end

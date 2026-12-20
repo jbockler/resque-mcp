@@ -35,7 +35,8 @@ module Resque
               args_preview: args_preview(record.job),
               exception: record.exception,
               error: truncated_error(record.error),
-              retried_at: record.retried_at
+              retried_at: record.retried_at,
+              failure_id: record.failure_id
             }
           end
           success_response({
@@ -47,7 +48,7 @@ module Resque
               total_note: result[:total_note]
             )
           }, server_context)
-        rescue Adapter::FailureQueueRequiredError, ArgumentError => e
+        rescue Adapter::FailureQueueError, ArgumentError => e
           error_response(e.message)
         end
       end

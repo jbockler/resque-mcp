@@ -42,11 +42,11 @@ module ResqueTestHelpers
     Resque::Mcp.config.filter_parameters = original
   end
 
-  # failed_at is an opaque string; rewriting it gives records distinct
-  # fingerprints (Failure.create only stamps second granularity).
-  def set_failure_failed_at(index, value)
+  # Rewrites one field of a stored failure record, e.g. to give records
+  # distinct (or identical) failed_at fingerprints.
+  def set_failure_field(index, field, value)
     item = Resque::Failure.all(index, 1)
-    item["failed_at"] = value
+    item[field] = value
     Resque.data_store.update_item_in_failed_queue(index, Resque.encode(item))
   end
 

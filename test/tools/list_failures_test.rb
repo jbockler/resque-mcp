@@ -22,6 +22,7 @@ module Resque
         assert_equal "ImportWorker", failure[:class]
         assert_equal "[812]", failure[:args_preview]
         assert_equal "RuntimeError", failure[:exception]
+        refute_nil failure[:failure_id]
         assert_includes failure[:error], "boom"
         refute failure.key?(:backtrace), "list records must not carry backtraces"
         refute failure.key?(:args), "list records carry previews, not full args"

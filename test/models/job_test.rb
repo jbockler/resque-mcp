@@ -87,7 +87,7 @@ module Resque
       def nested_job_records
         job = Models::Job.new(class_name: "ImportWorker", args: [{"password" => "hunter2"}])
         failure = Models::Failure.new(index: 0, failed_at: "x", queue: "imports",
-          exception: "E", error: "e", backtrace: [], worker: "w", retried_at: nil, job: job)
+          exception: "E", error: "e", backtrace: [], worker: "w", retried_at: nil, failure_id: nil, job: job)
         worker = Models::Worker.new(id: "h:1:imports", state: "working", queues: ["imports"],
           started: "x", processed: 0, failed: 0, heartbeat_expired: false, current_job: job)
         [failure, worker]

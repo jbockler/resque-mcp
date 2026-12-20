@@ -74,7 +74,7 @@ Then ask, e.g., "How is my Resque doing?"
 
 ## Tools
 
-The tool surface is read-only so far (failure retry/clear are planned). Every tool response returns structured JSON alongside a text body and ends in a `meta` footer naming the Rails environment and the Redis target (with any credentials stripped), so you always see what you are talking to.
+Every tool except `retry_failure` is read-only. `retry_failure` changes state (it re-enqueues jobs and can delete failure records) and is always registered: there is no read-only switch yet, so only mount the engine where MCP clients may retry failed jobs. Every tool response returns structured JSON alongside a text body and ends in a `meta` footer naming the Rails environment and the Redis target (with any credentials stripped), so you always see what you are talking to.
 
 ### `overview` — read-only
 
@@ -148,7 +148,8 @@ Page through failed jobs, newest first, as compact records (truncated error, arg
       "args_preview": "[812, \"s3://bucket/batch-7.csv\"]",
       "exception": "PG::ConnectionBad",
       "error": "could not connect to server: Connection refused… (truncated)",
-      "retried_at": null
+      "retried_at": null,
+      "failure_id": "0b8f6c1e-5d3a-4f0e-9a51-2c7e8d4b9f10"
     }
   ],
   "page": { "total": 1342, "offset": 0, "limit": 20, "returned": 20, "has_more": true, "next_offset": 20 },
@@ -157,17 +158,38 @@ Page through failed jobs, newest first, as compact records (truncated error, arg
 ```
 
 - A failure's `index` is its position in the failed list, deliberately not called an `id`: indexes shift when failures are removed, so re-list after any removal.
+- `failure_id` is the unique id Resque 3.2+ stamps on every failure (`null` on older records). Tools never take it as an address, only as `retry_failure`'s `expected_failure_id` check.
 - Under a `class_name` filter, `next_offset` is a raw scan cursor — continue paging with the returned value, never compute `offset + limit` yourself. Filtered totals cost a full-list scan and are marked `"total_note": "scan"`.
 
 ### `get_failure` — read-only
 
 Full detail for one failed job by `index`: complete args, exception, full error, backtrace (capped by default to 30 frames with `backtrace_omitted`), and the worker that failed it. To retrieve a longer backtrace, `backtrace_limit` (up to 200) can be passed.
 
+### `retry_failure` — mutating
+
+Re-enqueue one failed job by `index` onto its original queue. The failure record is kept and stamped `retried_at`. With `remove: true` the record is deleted instead, which shifts the indexes above it.
+
+```json
+{
+  "retried": { "index": 1341, "class": "ImportWorker", "queue": "imports",
+               "failure_id": "0b8f6c1e-5d3a-4f0e-9a51-2c7e8d4b9f10" },
+  "record_removed": false,
+  "retried_at": "2026/07/02 09:15:02 UTC",
+  "note": "Failure record kept with retried_at stamp; indexes unchanged.",
+  "meta": { "…": "…" }
+}
+```
+
+- Pass `expected_failure_id` (or `expected_failed_at` for records without a `failure_id`) from the record you inspected. If the index no longer points at that record, the call is refused and nothing is written. `expected_class` and `expected_queue` (the job's origin queue) can be checked as well, but they don't tell apart records of the same job.
+- Records that already have `retried_at` are refused unless you pass `allow_retried: true`, so a client that resends a call cannot run the job twice by accident.
+- The job is enqueued from the record that was checked. If the record changes before it can be stamped or removed, the job is still enqueued, the record is left as it is, and the note says so.
+- If Resque cannot enqueue the job (for example, the record has no queue), the call returns an error and the record is left unchanged.
+
 All truncation anywhere in the tool surface is marked in-band (`"… (truncated)"`, `backtrace_omitted`), so a model always knows when it is seeing an excerpt.
 
 ### Failure backends
 
-Both failure tools support Resque's `redis_multi_queue` failure backend: pass the failure-queue name as `queue`. On that backend the tools require it and answer with the list of failure queues when it is missing. On the default backend, `queue` can simply be omitted.
+All three failure tools support Resque's `redis_multi_queue` failure backend: pass the failure-queue name as `queue`. On that backend the tools require it, and answer with the list of failure queues when it is missing or names anything else. On the default backend, `queue` can simply be omitted.
 
 ## Development
 
