@@ -21,11 +21,11 @@ namespace :rbs do
       "RBS_TEST_OPT" => "-I sig",
       "RBS_TEST_LOGLEVEL" => "error"
     }
-    sh env, "bundle", "exec", "ruby", "-Ilib:test", "-e", 'Dir["./test/**/*_test.rb"].sort.each { |f| require f }'
+    sh env, "bundle", "exec", "ruby", "-w", "-Ilib:test", "-e", 'Dir["./test/**/*_test.rb"].sort.each { |f| require f }'
   end
 end
 
 desc "Check the signatures"
 task rbs: %w[rbs:validate rbs:test]
 
-task default: %i[test standard rbs]
+task default: %i[standard rbs]
