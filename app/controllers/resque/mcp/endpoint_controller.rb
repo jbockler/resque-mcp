@@ -3,6 +3,12 @@
 module Resque
   module Mcp
     class EndpointController < ActionController::API
+      # Rack 3 forbids these on a response; the SSE headers carry one.
+      HOP_BY_HOP_HEADERS = %w[
+        connection keep-alive proxy-authenticate proxy-authorization
+        te trailer transfer-encoding upgrade
+      ].freeze
+
       before_action :require_auth_token, only: :handle
 
       def handle
@@ -30,12 +36,6 @@ module Resque
       end
 
       private
-
-      # Rack 3 forbids these on a response; the SSE headers carry one.
-      HOP_BY_HOP_HEADERS = %w[
-        connection keep-alive proxy-authenticate proxy-authorization
-        te trailer transfer-encoding upgrade
-      ].freeze
 
       # A callable body is a stream the transport wants to keep open (today
       # only `subscriptions/listen`); stateless has nothing to push, so decline.

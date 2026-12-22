@@ -4,6 +4,17 @@ module Resque
   module Mcp
     # The only code in the gem that talks to Resque. Rails-free.
     class Adapter
+      RETRIED_AT_FORMAT = "%Y/%m/%d %H:%M:%S UTC"
+      REDIS_FAILURE_BACKEND = "Resque::Failure::Redis"
+      MULTI_QUEUE_FAILURE_BACKEND = "Resque::Failure::RedisMultiQueue"
+
+      Claim = Data.define(:raw, :stamped, :item, :index, :retried_at)
+      private_constant :Claim
+
+      # Chunk size for the tail-backwards scan under a class_name filter.
+      FILTER_SCAN_CHUNK = 100
+      MAX_LIST_INDEX = 2**63 - 1
+
       class UnknownQueueError < StandardError
         def initialize(queue, known_queues)
           known = known_queues.empty? ? "(none)" : known_queues.sort.join(", ")
@@ -91,17 +102,6 @@ module Resque
             "failure #{failure_id}. #{OUTCOMES.fetch(outcome)}")
         end
       end
-
-      RETRIED_AT_FORMAT = "%Y/%m/%d %H:%M:%S UTC"
-      REDIS_FAILURE_BACKEND = "Resque::Failure::Redis"
-      MULTI_QUEUE_FAILURE_BACKEND = "Resque::Failure::RedisMultiQueue"
-
-      Claim = Data.define(:raw, :stamped, :item, :index, :retried_at)
-      private_constant :Claim
-
-      # Chunk size for the tail-backwards scan under a class_name filter.
-      FILTER_SCAN_CHUNK = 100
-      MAX_LIST_INDEX = 2**63 - 1
 
       def initialize(resque: ::Resque)
         @resque = resque

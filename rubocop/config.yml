@@ -1,0 +1,44 @@
+require:
+  - ./forced_cops
+
+# Only the listed categories are checked; macros and nested classes are ignored.
+ForcedCops/ClassStructure:
+  Enabled: true
+  SafeAutoCorrect: false
+  Categories:
+    module_inclusion:
+      - include
+      - prepend
+      - extend
+  ExpectedOrder:
+    - module_inclusion
+    - constants
+    - public_class_methods
+    - initializer
+    - public_methods
+    - protected_methods
+    - private_methods
+
+ForcedCops/UselessConstantScoping:
+  Enabled: true
+
+ForcedCops/NumberedParameters:
+  Enabled: true
+  EnforcedStyle: disallow
+  SupportedStyles:
+    - disallow
+    - allow_single_line
+
+ForcedCops/EndlessMethod:
+  Enabled: true
+  EnforcedStyle: allow_single_line
+  SupportedStyles:
+    - allow_single_line
+    - allow_always
+    - disallow
+
+ForcedCops/OneClassPerFile:
+  Enabled: true
+  AllowedClasses: []
+  Exclude:
+    - 'test/**/*'

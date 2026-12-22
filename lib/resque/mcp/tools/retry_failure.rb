@@ -4,6 +4,15 @@ module Resque
   module Mcp
     module Tools
       class RetryFailure < Base
+        NOTES = {
+          stamped: "Failure record kept with retried_at stamp; indexes unchanged.",
+          removed: RECORD_REMOVED_NOTE,
+          not_removed: "The job was enqueued, but the failure record was changed or deleted " \
+            "concurrently, so this call did not delete it. Do not resend this call; re-list to see the record.",
+          remove_failed: "The job was enqueued, but deleting the failure record failed; it keeps its " \
+            "retried_at stamp. Do not resend this call; re-list to see the record."
+        }.freeze
+
         tool_name "retry_failure"
         description "Re-enqueue one failed job onto its original queue. The failure is addressed by " \
           "its failure_id from list_failures/get_failure, so a list that shifted meanwhile can never " \
@@ -45,15 +54,6 @@ module Resque
           Adapter::FailureInterruptedError, ArgumentError => e
           error_response(truncate_text(e.message, ERROR_MESSAGE_MAX))
         end
-
-        NOTES = {
-          stamped: "Failure record kept with retried_at stamp; indexes unchanged.",
-          removed: RECORD_REMOVED_NOTE,
-          not_removed: "The job was enqueued, but the failure record was changed or deleted " \
-            "concurrently, so this call did not delete it. Do not resend this call; re-list to see the record.",
-          remove_failed: "The job was enqueued, but deleting the failure record failed; it keeps its " \
-            "retried_at stamp. Do not resend this call; re-list to see the record."
-        }.freeze
       end
     end
   end
