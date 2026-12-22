@@ -42,16 +42,15 @@ module Resque
         rescue Adapter::FailureNotFoundError, Adapter::FailureQueueError,
           Adapter::UnsupportedFailureBackendError, Adapter::AlreadyRetriedError,
           Adapter::ConcurrentChangeError, Adapter::RequeueFailedError,
-          Adapter::RequeueInterruptedError, ArgumentError => e
+          Adapter::FailureInterruptedError, ArgumentError => e
           error_response(truncate_text(e.message, ERROR_MESSAGE_MAX))
         end
 
         NOTES = {
           stamped: "Failure record kept with retried_at stamp; indexes unchanged.",
-          removed: "Failure record deleted; failures after it moved down by one index — " \
-            "re-list before using indexes again.",
-          not_removed: "The job was enqueued, but the failure record changed concurrently and was " \
-            "not deleted. Do not resend this call; re-list to see the record.",
+          removed: RECORD_REMOVED_NOTE,
+          not_removed: "The job was enqueued, but the failure record was changed or deleted " \
+            "concurrently, so this call did not delete it. Do not resend this call; re-list to see the record.",
           remove_failed: "The job was enqueued, but deleting the failure record failed; it keeps its " \
             "retried_at stamp. Do not resend this call; re-list to see the record."
         }.freeze

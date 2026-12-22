@@ -41,6 +41,23 @@ module Resque
         @mcp_transport_options || {}
       end
 
+      TOOL_PRESETS = %w[all read_only].freeze
+
+      # Validated on assignment so a typo fails at boot; frozen because the
+      # resolved tools would not follow an in-place change.
+      def tools=(value)
+        @enabled_tools = resolve_tools(Array(value))
+        @tools = value.is_a?(Array) ? value.dup.freeze : value
+      end
+
+      def tools
+        defined?(@tools) ? @tools : :all
+      end
+
+      def enabled_tools
+        @enabled_tools || ServerFactory::TOOLS
+      end
+
       # nil = inherit the host default (the engine wires Rails'
       # filter_parameters as a lazy source); an explicit list replaces it
       # ([] disables filtering).
@@ -59,6 +76,29 @@ module Resque
           @param_filter = ActiveSupport::ParameterFilter.new(list)
         end
         @param_filter
+      end
+
+      private
+
+      def resolve_tools(entries)
+        all = ServerFactory::TOOLS
+        if entries.empty?
+          raise ArgumentError, "tools must name at least one tool or preset (#{valid_tool_entries(all)})"
+        end
+        selected = entries.flat_map do |entry|
+          case entry.to_s
+          when "all" then all
+          when "read_only" then all.select { |tool| tool.annotations_value&.read_only_hint == true }
+          else
+            tool = all.find { |t| t.tool_name == entry.to_s }
+            tool ? [tool] : raise(ArgumentError, "unknown tool #{entry.inspect} in tools (#{valid_tool_entries(all)})")
+          end
+        end
+        all & selected
+      end
+
+      def valid_tool_entries(all)
+        "presets: #{TOOL_PRESETS.map { |p| ":#{p}" }.join(", ")}; tools: #{all.map(&:tool_name).join(", ")}"
       end
     end
   end

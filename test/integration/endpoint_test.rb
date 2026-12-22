@@ -22,13 +22,56 @@ module Resque
 
         assert_response :ok
         tools = response.parsed_body.dig("result", "tools")
-        assert_equal ["get_failure", "list_failures", "overview", "queue_stats", "retry_failure", "worker_stats"],
+        assert_equal ["clear_failure", "get_failure", "list_failures", "overview", "queue_stats", "retry_failure", "worker_stats"],
           tools.map { |t| t["name"] }.sort
-        retry_tool = tools.find { |t| t["name"] == "retry_failure" }
-        assert_equal true, retry_tool.dig("annotations", "destructiveHint")
-        assert_equal false, retry_tool.dig("annotations", "idempotentHint")
-        assert_equal ["failure_id"], retry_tool.dig("inputSchema", "required")
-        assert_equal 0, retry_tool.dig("inputSchema", "properties", "index", "minimum")
+        %w[retry_failure clear_failure].each do |name|
+          tool = tools.find { |t| t["name"] == name }
+          assert_equal true, tool.dig("annotations", "destructiveHint"), name
+          assert_equal false, tool.dig("annotations", "idempotentHint"), name
+          assert_equal ["failure_id"], tool.dig("inputSchema", "required"), name
+          assert_equal 0, tool.dig("inputSchema", "properties", "index", "minimum"), name
+        end
+      end
+
+      def test_read_only_tools_config_leaves_mutating_tools_unregistered
+        reset_resque!
+        seed_failure
+        with_tools(:read_only) do
+          post_jsonrpc(method: "tools/list")
+          assert_equal ["get_failure", "list_failures", "overview", "queue_stats", "worker_stats"],
+            response.parsed_body.dig("result", "tools").map { |t| t["name"] }.sort
+
+          post_jsonrpc(method: "tools/call", params: {name: "retry_failure", arguments: {failure_id: failure_id_at(0)}})
+          assert_response :ok
+          assert_equal "Tool not found: retry_failure", response.parsed_body.dig("error", "data")
+        end
+        assert_equal 0, Resque.size("default")
+        assert_nil Resque::Failure.all(0, 1)["retried_at"]
+      end
+
+      def test_clear_failure_tool_call_round_trips
+        reset_resque!
+        seed_failure(args: [0])
+        seed_failure(queue: "imports", klass: "ImportWorker", args: [812])
+        id = failure_id_at(1)
+
+        post_jsonrpc(method: "tools/call", params: {name: "clear_failure", arguments: {failure_id: id, index: 1}})
+
+        assert_response :ok
+        result = response.parsed_body.fetch("result")
+        refute result["isError"], result.dig("content", 0, "text")
+        content = result.fetch("structuredContent")
+        assert_equal id, content.dig("removed", "failure_id")
+        assert_equal "ImportWorker", content.dig("removed", "class")
+        assert_equal 1, content["remaining_failures"]
+        assert_includes content["note"], "moved down by one index"
+        assert_equal 1, Resque::Failure.count
+
+        post_jsonrpc(method: "tools/call", params: {name: "clear_failure", arguments: {failure_id: id}}, id: 2)
+        result = response.parsed_body.fetch("result")
+        assert result["isError"]
+        assert_includes result.dig("content", 0, "text"), "No failure with failure_id"
+        assert_equal 1, Resque::Failure.count
       end
 
       def test_worker_stats_tool_call_round_trips

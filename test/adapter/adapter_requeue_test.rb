@@ -12,6 +12,7 @@ module Resque
 
     class AdapterRequeueTest < Minitest::Test
       include ResqueTestHelpers
+      include RacingAdapterHelpers
 
       def setup
         reset_resque!
@@ -283,6 +284,17 @@ module Resque
         assert_equal 1, Resque.size("default")
       end
 
+      def test_record_cleared_before_a_failed_enqueue_is_restored_says_it_was_deleted
+        seed_failure(queue: nil)
+        id = failure_id_at(0)
+        adapter = racing_adapter(before: :multi, nth: 2) { Adapter.new.remove_failure(id) }
+
+        error = assert_raises(Adapter::RequeueFailedError) { adapter.requeue_failure(id) }
+
+        assert_includes error.message, "changed or deleted concurrently"
+        assert_equal 0, Resque::Failure.count
+      end
+
       def test_redis_error_on_the_delete_reports_remove_failed_without_raising
         seed_failure
         adapter = racing_adapter(before: :lrem) { raise Redis::CommandError, "ERR boom" }
@@ -298,7 +310,7 @@ module Resque
         seed_failure
         adapter = racing_adapter(before: :llen) { raise Redis::CannotConnectError, "down" }
 
-        error = assert_raises(Adapter::RequeueInterruptedError) { adapter.requeue_failure(failure_id_at(0)) }
+        error = assert_raises(Adapter::FailureInterruptedError) { adapter.requeue_failure(failure_id_at(0)) }
 
         assert_includes error.message, "Nothing was changed"
         assert_nothing_written
@@ -308,7 +320,7 @@ module Resque
         seed_failure
         adapter = racing_adapter(before: :multi) { raise Redis::CannotConnectError, "down" }
 
-        error = assert_raises(Adapter::RequeueInterruptedError) { adapter.requeue_failure(failure_id_at(0)) }
+        error = assert_raises(Adapter::FailureInterruptedError) { adapter.requeue_failure(failure_id_at(0)) }
 
         assert_includes error.message, "allow_retried"
         assert_equal 0, Resque.size("default")
@@ -347,26 +359,6 @@ module Resque
         assert (0...Resque::Failure.count).none? { |i| Resque::Failure.all(i, 1)["retried_at"] },
           "no record may be stamped"
       end
-
-      # Simulates another client acting in a race window.
-      def racing_adapter(before:, nth: 1, &interleaved)
-        redis = Resque.redis
-        calls = 0
-        proxy = Object.new
-        proxy.define_singleton_method(:method_missing) do |name, *args, &block|
-          interleaved.call if name == before && (calls += 1) == nth
-          redis.public_send(name, *args, &block)
-        end
-        proxy.define_singleton_method(:respond_to_missing?) { |*| true }
-        shim = Module.new
-        shim.define_singleton_method(:redis) { proxy }
-        %i[decode encode].each do |name|
-          shim.define_singleton_method(name) { |*args| Resque.public_send(name, *args) }
-        end
-        shim.const_set(:Failure, Resque::Failure)
-        shim.const_set(:Job, Resque::Job)
-        Adapter.new(resque: shim)
-      end
     end
 
     class AdapterRequeueBackendTest < Minitest::Test
@@ -389,6 +381,21 @@ module Resque
           @adapter.requeue_failure(failure_id_at(0, "alpha_failed"))
         end
         assert_includes error.message, "alpha_failed"
+      end
+
+      def test_multi_queue_redis_error_listing_failure_queues_enqueues_nothing
+        redis = MockRedis.new
+        Resque.redis = redis
+        use_backend(Resque::Failure::RedisMultiQueue)
+        seed_failure(queue: "alpha")
+        redis.define_singleton_method(:smembers) { |*| raise Redis::CannotConnectError, "down" }
+
+        error = assert_raises(Adapter::FailureInterruptedError) do
+          @adapter.requeue_failure("x", queue: "alpha_failed")
+        end
+
+        assert_includes error.message, "Nothing was changed"
+        assert_equal 0, Resque.size("alpha")
       end
 
       def test_multi_queue_acts_on_the_named_failure_queue_only

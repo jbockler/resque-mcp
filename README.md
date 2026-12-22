@@ -54,6 +54,11 @@ Resque::Mcp.configure do |c|
   # Defaults to your app's config.filter_parameters; an explicit list
   # replaces it (merge yourself if you want both):
   # c.filter_parameters = Rails.application.config.filter_parameters + [:iban]
+
+  # Optional: which tools to serve. :all (default), :read_only, or a list of
+  # presets and tool names, e.g. [:read_only, :retry_failure]. Tools left out
+  # are not registered at all. A typo raises at boot.
+  # c.tools = Rails.env.production? ? :read_only : :all
 end
 ```
 
@@ -74,7 +79,7 @@ Then ask, e.g., "How is my Resque doing?"
 
 ## Tools
 
-Every tool except `retry_failure` is read-only. `retry_failure` changes state (it re-enqueues jobs and can delete failure records) and is always registered: there is no read-only switch yet, so only mount the engine where MCP clients may retry failed jobs. Every tool response returns structured JSON alongside a text body and ends in a `meta` footer naming the Rails environment and the Redis target (with any credentials stripped), so you always see what you are talking to.
+Five tools are read-only. `retry_failure` and `clear_failure` change state: they re-enqueue jobs and delete failure records. All seven are served by default. Use `c.tools = :read_only` to serve only the read-only ones, or list exactly the tools you want (see Usage); tools left out don't appear in `tools/list` and can't be called. Every tool response returns structured JSON alongside a text body and ends in a `meta` footer naming the Rails environment and the Redis target (with any credentials stripped), so you always see what you are talking to.
 
 ### `overview` — read-only
 
@@ -158,7 +163,7 @@ Page through failed jobs, newest first, as compact records (truncated error, arg
 ```
 
 - A failure's `index` is its position in the failed list and shifts when failures are removed, so re-list after any removal before using it for `get_failure`.
-- `failure_id` is the id Resque stamps on every failure it records. It is `null` on failures recorded before Resque 3.1 or with `Resque::Failure.generate_failure_ids = false`. `retry_failure` addresses failures by it.
+- `failure_id` is the id Resque stamps on every failure it records. It is `null` on failures recorded before Resque 3.1 or with `Resque::Failure.generate_failure_ids = false`. `retry_failure` and `clear_failure` address failures by it.
 - Under a `class_name` filter, `next_offset` is a raw scan cursor — continue paging with the returned value, never compute `offset + limit` yourself. Filtered totals cost a full-list scan and are marked `"total_note": "scan"`.
 
 ### `get_failure` — read-only
@@ -187,13 +192,32 @@ Re-enqueue one failed job onto its original queue, addressed by its `failure_id`
 - With `remove: true`, if the record cannot be deleted after the job was enqueued (it changed concurrently, or Redis failed), the call still succeeds and its note says not to resend.
 - With [resque-retry](https://github.com/lantins/resque-retry), failed attempts that the plugin retries on its own also land in the failed list, without `retried_at`. Retrying them here can duplicate a retry the plugin already ran or still has scheduled.
 
+### `clear_failure` — mutating
+
+Delete one failure record without re-enqueueing its job, addressed by its `failure_id` like `retry_failure` (`index` is again only a lookup hint). The failures after it move down by one index.
+
+```json
+{
+  "removed": { "failure_id": "0b8f6c1e-5d3a-4f0e-9a51-2c7e8d4b9f10", "index": 1341,
+               "class": "ImportWorker", "queue": "imports" },
+  "remaining_failures": 1341,
+  "note": "Failure record deleted; failures after it moved down by one index — re-list before using indexes again.",
+  "meta": { "…": "…" }
+}
+```
+
+- The record is deleted by its exact content in one atomic step, so a concurrent change to the list can never delete a neighboring record instead.
+- `removed.index` is `null` when the list held byte-identical copies of the record and a copy other than the one found was deleted. That only happens when the same failure was written to the list twice, e.g. by passing a reused `failure_id` to `Resque::Failure.create`, or by two Redis backends in `Failure::Multiple` writing to the same list; re-list before relying on indexes.
+- Records already stamped `retried_at` can be cleared; clearing can't run a job twice. The response then includes `retried_at`, since the job was already re-enqueued.
+- Failures without a `failure_id` cannot be cleared with this tool.
+
 All truncation anywhere in the tool surface is marked in-band (`"… (truncated)"`, `backtrace_omitted`), so a model always knows when it is seeing an excerpt.
 
 ### Failure backends
 
-All three failure tools support Resque's `redis_multi_queue` failure backend, also as the first backend of `Resque::Failure::Multiple`: pass the failure-queue name as `queue`. On that backend the tools require it, and answer with the list of failure queues when it is missing or names anything else. On the default backend, `queue` can simply be omitted.
+All four failure tools support Resque's `redis_multi_queue` failure backend, also as the first backend of `Resque::Failure::Multiple`: pass the failure-queue name as `queue`. On that backend the tools require it, and answer with the list of failure queues when it is missing or names anything else. On the default backend, `queue` can simply be omitted.
 
-`retry_failure` changes the failed list in Redis directly, so it needs the default Redis or the `redis_multi_queue` backend (on its own or first in `Multiple`). With any other backend it returns an error and changes nothing; the read tools keep working.
+`retry_failure` and `clear_failure` change the failed list in Redis directly, so they need the default Redis or the `redis_multi_queue` backend (on its own or first in `Multiple`). With any other backend they return an error and change nothing; the read tools keep working.
 
 ## Development
 

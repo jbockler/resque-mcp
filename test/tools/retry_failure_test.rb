@@ -57,7 +57,7 @@ module Resque
       end
 
       def test_notes_for_a_record_not_deleted_tell_the_client_not_to_resend
-        {not_removed: "changed concurrently", remove_failed: "deleting the failure record failed"}.each do |status, text|
+        {not_removed: "changed or deleted concurrently", remove_failed: "deleting the failure record failed"}.each do |status, text|
           response = Tools::RetryFailure.call(failure_id: "f-1", remove: true,
             server_context: server_context(adapter: stub_adapter(status)))
 
@@ -165,7 +165,7 @@ module Resque
           Adapter::AlreadyRetriedError.new("f-1", "then"),
           Adapter::ConcurrentChangeError.new("f-1"),
           Adapter::RequeueFailedError.new("f-1", RuntimeError.new("boom"), restored: true),
-          Adapter::RequeueInterruptedError.new("f-1", Redis::CannotConnectError.new("down"), while_claiming: false),
+          Adapter::FailureInterruptedError.new("f-1", Redis::CannotConnectError.new("down"), action: "retrying", outcome: :unchanged),
           ArgumentError.new("bad")
         ].each do |error|
           adapter = Object.new
