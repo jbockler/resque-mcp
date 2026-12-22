@@ -8,6 +8,8 @@ module Resque
     class ConfigurationTest < Minitest::Test
       include ResqueTestHelpers
 
+      READ_TOOLS = %w[overview queue_stats worker_stats list_failures get_failure].freeze
+
       # The dummy app sets config.filter_parameters += [:password]; the
       # engine wires Rails' list as a lazy default source. Rails 7.1+
       # precompiles the list into regexes, so assert behavior, not the
@@ -119,8 +121,6 @@ module Resque
         config.mcp_transport_options = {max_request_bytes: 1_000}
         assert_equal({max_request_bytes: 1_000}, config.mcp_transport_options)
       end
-
-      READ_TOOLS = %w[overview queue_stats worker_stats list_failures get_failure].freeze
 
       def test_tools_default_to_all
         config = Configuration.new

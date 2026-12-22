@@ -3,6 +3,8 @@
 module Resque
   module Mcp
     class Configuration
+      TOOL_PRESETS = %w[all read_only].freeze
+
       attr_accessor :auth_token
 
       # DNS-rebinding protection (mcp >= 0.23, CVE-2026-63118). The transport
@@ -40,8 +42,6 @@ module Resque
       def mcp_transport_options
         @mcp_transport_options || {}
       end
-
-      TOOL_PRESETS = %w[all read_only].freeze
 
       # Validated on assignment so a typo fails at boot; frozen because the
       # resolved tools would not follow an in-place change.
