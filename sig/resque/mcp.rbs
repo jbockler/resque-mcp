@@ -1,0 +1,14 @@
+module Resque
+  module Mcp
+    VERSION: String
+
+    class Error < StandardError
+    end
+
+    def self.configure: [T] () { (Configuration) -> T } -> T
+
+    def self.config: () -> Configuration
+
+    def self.reset_config!: () -> Configuration
+  end
+end

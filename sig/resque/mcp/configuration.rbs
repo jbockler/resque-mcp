@@ -1,0 +1,38 @@
+module Resque
+  module Mcp
+    class Configuration
+      type tool_entry = Symbol | String
+
+      TOOL_PRESETS: Array[String]
+
+      attr_accessor auth_token: String?
+
+      attr_accessor default_allowed_hosts: (^() -> Array[untyped])?
+
+      attr_accessor filter_parameters: Array[untyped]?
+
+      attr_accessor default_filter_parameters: (^() -> Array[untyped])?
+
+      def allowed_hosts=: (Array[untyped]? hosts) -> Array[untyped]?
+
+      def allowed_hosts: () -> Array[String]
+
+      def allowed_origins=: (Array[String]? origins) -> Array[String]?
+
+      def allowed_origins: () -> Array[String]
+
+      def mcp_transport_options=: (Hash[Symbol, untyped]? options) -> Hash[Symbol, untyped]?
+
+      def mcp_transport_options: () -> Hash[Symbol, untyped]
+
+      def tools=: (tool_entry | Array[tool_entry] value) -> (tool_entry | Array[tool_entry])
+                | (nil) -> bot
+
+      def tools: () -> (tool_entry | Array[tool_entry])
+
+      def enabled_tools: () -> Array[untyped]
+
+      def param_filter: () -> untyped
+    end
+  end
+end
