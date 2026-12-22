@@ -93,7 +93,7 @@ module Resque
       def test_concurrent_removal_before_the_delete_raises_not_found
         2.times { |i| seed_failure(args: [i]) }
         id = failure_id_at(1)
-        adapter = racing_adapter(before: :lrem) { Resque::Failure.remove(1) }
+        adapter = racing_adapter(before: :multi) { Resque::Failure.remove(1) }
 
         assert_raises(Adapter::FailureNotFoundError) { adapter.remove_failure(id) }
 
@@ -103,7 +103,7 @@ module Resque
       def test_concurrent_resque_web_delete_is_not_undone
         2.times { |i| seed_failure(args: [i]) }
         id = failure_id_at(1)
-        adapter = racing_adapter(before: :lrem) { Resque.redis.lset(:failed, 1, "") }
+        adapter = racing_adapter(before: :multi) { Resque.redis.lset(:failed, 1, "") }
 
         assert_raises(Adapter::FailureNotFoundError) { adapter.remove_failure(id) }
 
@@ -114,7 +114,7 @@ module Resque
       def test_concurrent_retry_stamping_the_record_is_resolved_and_the_stamped_record_removed
         2.times { |i| seed_failure(args: [i]) }
         id = failure_id_at(1)
-        adapter = racing_adapter(before: :lrem) { Adapter.new.requeue_failure(id) }
+        adapter = racing_adapter(before: :multi) { Adapter.new.requeue_failure(id) }
 
         result = adapter.remove_failure(id)
 
@@ -127,7 +127,7 @@ module Resque
         seed_failure
         id = failure_id_at(0)
         n = 0
-        racing = racing_adapter(before: :lrem, nth: 1..) { set_failure_field(0, "error", "change #{n += 1}") }
+        racing = racing_adapter(before: :multi, nth: 1..) { set_failure_field(0, "error", "change #{n += 1}") }
 
         assert_raises(Adapter::ConcurrentChangeError) { racing.remove_failure(id) }
 
@@ -147,7 +147,7 @@ module Resque
 
       def test_redis_error_on_the_delete_says_to_re_list
         seed_failure
-        adapter = racing_adapter(before: :lrem) { raise Redis::CannotConnectError, "down" }
+        adapter = racing_adapter(before: :multi) { raise Redis::CannotConnectError, "down" }
 
         error = assert_raises(Adapter::FailureInterruptedError) { adapter.remove_failure(failure_id_at(0)) }
 
@@ -178,14 +178,31 @@ module Resque
 
       def test_a_scan_deletes_the_twin_it_reports
         4.times { |i| seed_failure(args: [i]) }
-        [0, 3].each do |i|
-          set_failure_field(i, "failure_id", "twin")
-          set_failure_field(i, "payload", {"class" => "FailingJob", "args" => ["twin"]})
-        end
+        make_twins(0, 3)
 
         result = @adapter.remove_failure("twin")
 
         assert_equal 3, result.failure.index
+        assert_equal [["twin"], [1], [2]], remaining_failure_args
+      end
+
+      def test_a_hint_deletes_the_hinted_copy_when_an_older_twin_exists
+        4.times { |i| seed_failure(args: [i]) }
+        make_twins(0, 3)
+
+        result = @adapter.remove_failure("twin", index: 3)
+
+        assert_equal 3, result.failure.index
+        assert_equal [["twin"], [1], [2]], remaining_failure_args
+      end
+
+      def test_a_hint_on_an_older_twin_reports_no_index
+        4.times { |i| seed_failure(args: [i]) }
+        make_twins(0, 3)
+
+        result = @adapter.remove_failure("twin", index: 0)
+
+        assert_nil result.failure.index
         assert_equal [["twin"], [1], [2]], remaining_failure_args
       end
 
@@ -213,6 +230,14 @@ module Resque
 
       def raw_failures
         Resque.redis.lrange(:failed, 0, -1)
+      end
+
+      def make_twins(*indexes)
+        indexes.each do |i|
+          set_failure_field(i, "failure_id", "twin")
+          set_failure_field(i, "payload", {"class" => "FailingJob", "args" => ["twin"]})
+          set_failure_field(i, "failed_at", "2026/07/17 10:00:00 UTC")
+        end
       end
 
       def remaining_failure_args

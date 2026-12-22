@@ -207,7 +207,8 @@ Delete one failure record without re-enqueueing its job, addressed by its `failu
 ```
 
 - The record is deleted by its exact content in one atomic step, so a concurrent change to the list can never delete a neighboring record instead.
-- Records already stamped `retried_at` can be cleared; clearing can't run a job twice.
+- `removed.index` is `null` when the list held byte-identical copies of the record and a copy other than the one found was deleted. That only happens when the same failure was written to the list twice, e.g. by passing a reused `failure_id` to `Resque::Failure.create`, or by two Redis backends in `Failure::Multiple` writing to the same list; re-list before relying on indexes.
+- Records already stamped `retried_at` can be cleared; clearing can't run a job twice. The response then includes `retried_at`, since the job was already re-enqueued.
 - Failures without a `failure_id` cannot be cleared with this tool.
 
 All truncation anywhere in the tool surface is marked in-band (`"… (truncated)"`, `backtrace_omitted`), so a model always knows when it is seeing an excerpt.

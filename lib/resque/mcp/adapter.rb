@@ -184,12 +184,10 @@ module Resque
         redis_step(failure_id, "clearing", :unchanged) { ensure_mutable_failure_list!(queue) }
         key = failed_list_key(queue)
         2.times do
-          raw, item, found_at, from_hint = redis_step(failure_id, "clearing", :unchanged) { find_failure(key, failure_id, index) }
-          # A scan hits the newest of byte-identical copies; LREM -1 deletes that one.
-          direction = from_hint ? 1 : -1
-          removed = redis_step(failure_id, "clearing", :maybe_removed) { @resque.redis.lrem(key, direction, raw).to_i > 0 }
+          raw, item, found_at = redis_step(failure_id, "clearing", :unchanged) { find_failure(key, failure_id, index) }
+          removed, removed_at = redis_step(failure_id, "clearing", :maybe_removed) { remove_newest_copy(key, raw, found_at) }
           if removed
-            return Models::Removal.new(failure: normalize_failure(found_at, item), remaining_failures: list_length(key))
+            return Models::Removal.new(failure: normalize_failure(removed_at, item), remaining_failures: list_length(key))
           end
         end
         raise ConcurrentChangeError.new(failure_id)
@@ -267,7 +265,7 @@ module Resque
         return nil unless hint.is_a?(Integer) && hint.between?(0, MAX_LIST_INDEX)
         raw = @resque.redis.lindex(key, hint)
         item = failure_with_id(raw, failure_id, needle)
-        [raw, item, hint, true] if item
+        [raw, item, hint] if item
       end
 
       def scan_newest_first(key, failure_id, needle)
@@ -276,7 +274,7 @@ module Resque
           start = [pos - FILTER_SCAN_CHUNK, 0].max
           @resque.redis.lrange(key, start, pos - 1).each_with_index.reverse_each do |raw, i|
             item = failure_with_id(raw, failure_id, needle)
-            return [raw, item, start + i, false] if item
+            return [raw, item, start + i] if item
           end
           pos = start
         end
@@ -293,6 +291,17 @@ module Resque
           nil
         end
         item if item.is_a?(Hash) && item["failure_id"] == failure_id
+      end
+
+      # Byte-identical copies can only be told apart by position. LREM -1
+      # deletes the newest; if a copy still sits at found_at, a newer twin
+      # went instead and its index is unknown.
+      def remove_newest_copy(key, raw, found_at)
+        removed, at_found = @resque.redis.multi do |transaction|
+          transaction.lrem(key, -1, raw)
+          transaction.lindex(key, found_at)
+        end
+        [removed.to_i > 0, (at_found == raw) ? nil : found_at]
       end
 
       # LINSERT and LREM both act on the first copy of `from`, so in one

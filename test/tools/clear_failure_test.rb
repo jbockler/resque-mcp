@@ -32,6 +32,16 @@ module Resque
         assert_equal 0, Resque.size("imports")
       end
 
+      def test_reports_retried_at_when_the_job_was_already_retried
+        seed_failure
+        id = failure_id_at(0)
+        retried_at = Adapter.new.requeue_failure(id).retried_at
+
+        response = Tools::ClearFailure.call(failure_id: id, server_context: server_context)
+
+        assert_equal retried_at, response.structured_content.dig(:removed, :retried_at)
+      end
+
       def test_unknown_failure_id_returns_error
         seed_failure
 

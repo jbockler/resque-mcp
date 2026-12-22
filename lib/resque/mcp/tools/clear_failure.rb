@@ -8,7 +8,9 @@ module Resque
         description "Delete one failure record without re-enqueueing its job. The failure is addressed " \
           "by its failure_id from list_failures/get_failure, so a list that shifted meanwhile can never " \
           "delete the wrong record; index is only a lookup hint. Failures recorded after it move down " \
-          "by one index. Failures without a failure_id cannot be cleared here."
+          "by one index. removed.index is null when an identical copy elsewhere in the list was deleted " \
+          "instead; re-list before relying on indexes. removed.retried_at is set when the job had already been retried, i.e. re-enqueued. " \
+          "Failures without a failure_id cannot be cleared here."
         input_schema(
           properties: {
             failure_id: {type: "string", minLength: 1, description: "failure_id of the record, from list_failures or get_failure"},
@@ -22,8 +24,10 @@ module Resque
         def self.call(failure_id:, server_context:, index: nil, queue: nil, **)
           result = adapter(server_context).remove_failure(failure_id, index: index, queue: queue)
           record = result.failure
+          removed = {failure_id: record.failure_id, index: record.index, class: record.job.class_name, queue: record.queue}
+          removed[:retried_at] = record.retried_at if record.retried_at
           success_response({
-            removed: {failure_id: record.failure_id, index: record.index, class: record.job.class_name, queue: record.queue},
+            removed: removed,
             remaining_failures: result.remaining_failures,
             note: RECORD_REMOVED_NOTE
           }, server_context)
