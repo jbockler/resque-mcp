@@ -1,0 +1,19 @@
+# frozen_string_literal: true
+
+# Oldest dependency versions the gemspec allows.
+source "https://rubygems.org"
+
+gemspec path: ".."
+
+gem "mcp", "~> 0.23.0"
+gem "rails", "~> 7.2.0"
+gem "resque", "~> 3.1.0"
+
+# Rails 7.2 passes JSON.generate an option that json 3 rejects.
+gem "json", "< 3"
+
+gem "minitest", "~> 5.16"
+gem "mock_redis"
+gem "rake", "~> 13.0"
+gem "rbs", "~> 4.0", require: false
+gem "standard", "~> 1.3"

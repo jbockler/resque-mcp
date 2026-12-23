@@ -15,8 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     name: Ruby ${{ matrix.ruby }}
     strategy:
+      fail-fast: false
       matrix:
         ruby:
+          - '3.2'
+          - '3.3'
+          - '3.4'
           - '4.0'
 
     steps:
@@ -30,3 +34,21 @@ jobs:
           bundler-cache: true
       - name: Run the default task
         run: bundle exec rake
+
+  minimum-versions:
+    runs-on: ubuntu-latest
+    name: Minimum versions
+    env:
+      BUNDLE_GEMFILE: gemfiles/minimum.gemfile
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+      - name: Run the tests
+        run: bundle exec rake test
