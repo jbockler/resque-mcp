@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+
+## [0.6.0]
+
 - Breaking: requires Resque >= 3.1, the first release that stamps every failure with a `failure_id`.
 - Breaking: the endpoint now serves tools that change data by default. `retry_failure` re-enqueues jobs and `clear_failure` deletes failure records, and both are on unless the host sets `c.tools`. To keep the endpoint read-only as in 0.5.0, set `c.tools = :read_only`.
 - `get_failure` takes an optional `backtrace_limit` (default 30, max 200), so a failure raised deep inside a library can still show the application frames below it.
